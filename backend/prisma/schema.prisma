@@ -1,0 +1,265 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  user
+  admin
+  super_admin
+}
+
+enum CommunityVisibility {
+  public
+  private
+}
+
+enum JoinCondition {
+  anyone
+  approval
+  grade_2
+  grade_3
+}
+
+enum PostCondition {
+  anyone
+  member
+}
+
+enum MemberRole {
+  member
+  moderator
+  admin
+}
+
+enum MemberStatus {
+  active
+  banned
+  pending
+}
+
+enum BoardType {
+  general
+  notice
+  free
+}
+
+enum WritePermission {
+  member
+  admin_only
+}
+
+enum SuspiciousStatus {
+  pending
+  cleared
+  warned
+  banned
+}
+
+model User {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  privyDid          String    @unique @map("privy_did")
+  email             String?
+  nickname          String?   @unique
+  displayName       String?   @map("display_name")
+  avatarUrl         String?   @map("avatar_url")
+  bio               String?
+  role              Role      @default(user)
+  grade             Int       @default(1) @db.SmallInt
+  totalPoints       Int       @default(0) @map("total_points")
+  isBanned          Boolean   @default(false) @map("is_banned")
+  banUntil          DateTime? @map("ban_until") @db.Timestamptz
+  onboardingDone    Boolean   @default(false) @map("onboarding_done")
+  nicknameChangedAt DateTime? @map("nickname_changed_at") @db.Timestamptz
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  // Relations
+  ownedCommunities    Community[]           @relation("CommunityOwner")
+  communityMemberships CommunityMember[]
+  posts               Post[]
+  comments            Comment[]
+  likesGiven          Like[]                @relation("LikeActor")
+  pointHistory        PointHistory[]
+  checkIns            CheckIn[]
+  suspiciousActivities SuspiciousActivity[] @relation("SuspiciousUser")
+  reviewedActivities  SuspiciousActivity[]  @relation("ActivityReviewer")
+
+  @@map("users")
+}
+
+model Community {
+  id            String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  slug          String              @unique
+  name          String
+  description   String?
+  coverUrl      String?             @map("cover_url")
+  ownerId       String              @map("owner_id") @db.Uuid
+  visibility    CommunityVisibility @default(public)
+  joinCondition JoinCondition       @default(anyone) @map("join_condition")
+  postCondition PostCondition       @default(member) @map("post_condition")
+  memberCount   Int                 @default(0) @map("member_count")
+  isActive      Boolean             @default(true) @map("is_active")
+  createdAt     DateTime            @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime            @updatedAt @map("updated_at") @db.Timestamptz
+
+  owner   User              @relation("CommunityOwner", fields: [ownerId], references: [id])
+  members CommunityMember[]
+  boards  Board[]
+
+  @@map("communities")
+}
+
+model CommunityMember {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  communityId String       @map("community_id") @db.Uuid
+  userId      String       @map("user_id") @db.Uuid
+  role        MemberRole   @default(member)
+  status      MemberStatus @default(active)
+  joinedAt    DateTime     @default(now()) @map("joined_at") @db.Timestamptz
+
+  community Community @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([communityId, userId])
+  @@map("community_members")
+}
+
+model Board {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  communityId    String?         @map("community_id") @db.Uuid
+  name           String
+  slug           String
+  type           BoardType       @default(general)
+  writePermission WritePermission @default(member) @map("write_permission")
+  sortOrder      Int             @default(0) @map("sort_order") @db.SmallInt
+  isDefault      Boolean         @default(false) @map("is_default")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  community Community? @relation(fields: [communityId], references: [id], onDelete: Cascade)
+  posts     Post[]
+
+  @@map("boards")
+}
+
+model Post {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  boardId      String   @map("board_id") @db.Uuid
+  authorId     String   @map("author_id") @db.Uuid
+  title        String
+  content      String
+  viewCount    Int      @default(0) @map("view_count")
+  likeCount    Int      @default(0) @map("like_count")
+  commentCount Int      @default(0) @map("comment_count")
+  isDeleted    Boolean  @default(false) @map("is_deleted")
+  isPinned     Boolean  @default(false) @map("is_pinned")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  board    Board       @relation(fields: [boardId], references: [id])
+  author   User        @relation(fields: [authorId], references: [id])
+  images   PostImage[]
+  comments Comment[]
+  likes    Like[]
+
+  @@map("posts")
+}
+
+model PostImage {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  postId      String   @map("post_id") @db.Uuid
+  storagePath String   @map("storage_path")
+  url         String
+  sizeBytes   Int?     @map("size_bytes")
+  sortOrder   Int      @default(0) @map("sort_order") @db.SmallInt
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@map("post_images")
+}
+
+model Comment {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  postId    String   @map("post_id") @db.Uuid
+  authorId  String   @map("author_id") @db.Uuid
+  parentId  String?  @map("parent_id") @db.Uuid
+  content   String
+  likeCount Int      @default(0) @map("like_count")
+  isDeleted Boolean  @default(false) @map("is_deleted")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  post     Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author   User      @relation(fields: [authorId], references: [id])
+  parent   Comment?  @relation("CommentReplies", fields: [parentId], references: [id])
+  replies  Comment[] @relation("CommentReplies")
+  likes    Like[]
+
+  @@map("comments")
+}
+
+model Like {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId   String   @map("actor_id") @db.Uuid
+  postId    String?  @map("post_id") @db.Uuid
+  commentId String?  @map("comment_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  actor   User     @relation("LikeActor", fields: [actorId], references: [id])
+  post    Post?    @relation(fields: [postId], references: [id], onDelete: Cascade)
+  comment Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([actorId, postId])
+  @@unique([actorId, commentId])
+  @@map("likes")
+}
+
+model PointHistory {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  delta     Int
+  balance   Int
+  reason    String
+  refId     String?  @map("ref_id") @db.Uuid
+  metadata  Json?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@map("point_history")
+}
+
+model CheckIn {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  checkedDate  DateTime @map("checked_date") @db.Date
+  streak       Int      @default(1)
+  bonusGranted Boolean  @default(false) @map("bonus_granted")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@unique([userId, checkedDate])
+  @@map("check_ins")
+}
+
+model SuspiciousActivity {
+  id         String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String           @map("user_id") @db.Uuid
+  type       String
+  detail     Json?
+  status     SuspiciousStatus @default(pending)
+  reviewedBy String?          @map("reviewed_by") @db.Uuid
+  reviewedAt DateTime?        @map("reviewed_at") @db.Timestamptz
+  createdAt  DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  user     User  @relation("SuspiciousUser", fields: [userId], references: [id])
+  reviewer User? @relation("ActivityReviewer", fields: [reviewedBy], references: [id])
+
+  @@map("suspicious_activities")
+}
